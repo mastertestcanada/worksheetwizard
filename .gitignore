@@ -1,0 +1,4 @@
+# Never publish a private key or student work
+*.pem
+*.key
+*.pdf
