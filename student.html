@@ -112,9 +112,9 @@ const Util = (() => {
   const fileName = s => String(s).normalize('NFC').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'quiz';
   // A question's heading: its own title, or its number when it has none (or only the word "Question")
   const label = (it, i) => { const t = (it?.title || '').replace(/\s+/g, ' ').trim(); return t && !/^question$/i.test(t) ? t : it?.n === 0 ? '' : `Question ${it?.n || i + 1}`; };
-  // Text blocks have nothing to answer, so they get no number and no points
+  // Text blocks have nothing to answer, so they get no number and no points. Questions worth 0 show no points either
   const number = items => { let n = 0; items.forEach(it => it.n = it.ints.length ? ++n : 0); };
-  const points = (it, unit) => it.points == null || !it.ints.length ? '' : `${it.points} ${unit || (it.points === 1 ? 'point' : 'points')}`;
+  const points = (it, unit) => !it.points || !it.ints.length ? '' : `${it.points} ${unit || (it.points === 1 ? 'point' : 'points')}`;
   // "Maximum 250 characters" in a title limits the text answers of that question
   const maxChars = it => { const m = /maximum\s+(\d[\d, ]*)\s*characters?\b/i.exec(it?.title || ''); return m ? parseInt(m[1].replace(/\D/g, ''), 10) || 0 : 0; };
   // [[Label]] in the instructions becomes a required field at the top of the page
