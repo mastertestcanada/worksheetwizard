@@ -32,6 +32,7 @@ table{border-collapse:collapse;width:100%;font-size:15px}th,td{border:1px solid 
 /* student */
 .work{display:grid;gap:36px}@media(min-width:1000px){.work{grid-template-columns:minmax(0,1fr) 330px}.side{position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow:auto}}
 .side{border:2px solid var(--blue);border-radius:8px;padding:16px}.side dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);font-size:15px}.side dt,.side dd{margin:0;padding:6px 4px;border-top:1px solid var(--line)}.side dd{font-weight:600}.side .bad{color:var(--red)}
+input.wide{width:min(100%,46ch)}
 small.count{color:var(--soft);font-size:15px;margin-left:6px}.count.full{color:var(--red);font-weight:600}.cover input[aria-invalid=true]{border:3px solid #ff8a96}
 .id{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;max-width:640px;margin-top:18px}.cover label.f{color:#fff}.cover input{background:#fff!important;color:#121721}
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(560px,calc(100vw - 32px));z-index:9;box-shadow:0 6px 24px #0005;margin:0;display:flex;gap:10px;align-items:start}#toast span{flex:1}
@@ -110,7 +111,10 @@ const Util = (() => {
   const save = (name, data, type) => { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([data], { type })); a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); };
   const fileName = s => String(s).normalize('NFC').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'quiz';
   // A question's heading: its own title, or its number when it has none (or only the word "Question")
-  const label = (it, i) => { const t = (it?.title || '').replace(/\s+/g, ' ').trim(); return !t || /^question$/i.test(t) ? `Question ${i + 1}` : t; };
+  const label = (it, i) => { const t = (it?.title || '').replace(/\s+/g, ' ').trim(); return t && !/^question$/i.test(t) ? t : it?.n === 0 ? '' : `Question ${it?.n || i + 1}`; };
+  // Text blocks have nothing to answer, so they get no number and no points
+  const number = items => { let n = 0; items.forEach(it => it.n = it.ints.length ? ++n : 0); };
+  const points = (it, unit) => it.points == null || !it.ints.length ? '' : `${it.points} ${unit || (it.points === 1 ? 'point' : 'points')}`;
   // "Maximum 250 characters" in a title limits the text answers of that question
   const maxChars = it => { const m = /maximum\s+(\d[\d, ]*)\s*characters?\b/i.exec(it?.title || ''); return m ? parseInt(m[1].replace(/\D/g, ''), 10) || 0 : 0; };
   // [[Label]] in the instructions becomes a required field at the top of the page
@@ -123,7 +127,7 @@ const Util = (() => {
     d.querySelectorAll('ul,ol').forEach(e => { if (!e.children.length) e.remove(); });
     return { fields, html: d.body.innerHTML.replace(TOKEN, '$1') };
   }
-  return { label, maxChars, intro, esc, clean, plain, b64, unb64, hex, save, fileName };
+  return { label, number, points, maxChars, intro, esc, clean, plain, b64, unb64, hex, save, fileName };
 })();
 </script>
 <script>
@@ -328,12 +332,20 @@ const QTI = (() => {
     let text;
     if (byName) {
       text = html.filter(x => typeof x === 'string').join('');
+      // Canvas New Quizzes marks a blank as [internal id] and stores its first accepted answer where Classic Quizzes stores the blank's name
+      const idOf = r => (r.getAttribute('ident') || '').replace(/^response_/, ''), isId = r => text.includes('[' + esc(idOf(r)) + ']') && /^[\da-f]{8}-[\da-f-]{27}$/i.test(idOf(r));
+      const bare = list.length && list.every(isId) && !/[\p{L}\p{N}]/u.test(plain(list.reduce((t, r) => t.split('[' + esc(idOf(r)) + ']').join(' '), text)));
+      if (bare) ctx.warn('Some questions hold only blanks, with no other text. The word typed for each blank in Canvas is shown beside its box.');
       for (const r of list) {
-        const name = plain(mats(r)) || (r.getAttribute('ident') || '').replace(/^response_/, '');
-        const o = /multiple_dropdowns/.test(T) ? { kind: 'select', shuffle: rand(r), opts: labels(r).map(l => ({ id: l.id, html: l.html })) } : { kind: 'text', len: 15 };
-        const tag = add(o, 1), k = '[' + esc(name) + ']';
-        text = text.includes(k) ? text.replace(k, () => tag) : text + `<p>${esc(name)}: ${tag}</p>`;
+        const id = idOf(r), guid = isId(r), name = plain(mats(r)) || id, ls = labels(r), kind = all(r, 'response_label')[0]?.getAttribute('answer_type') || '';
+        const pick = /multiple_dropdowns/.test(T) || /dropdown|word_?bank/i.test(kind) && ls.length > 1;
+        const o = pick ? { kind: 'select', shuffle: guid || rand(r), opts: ls.map(l => ({ id: l.id, html: l.html })) } : { kind: 'text', len: 15 };
+        if (bare && !pick) { o.label = name; o.wide = true; }
+        const tag = add(o, 1), k = '[' + esc(guid ? id : name) + ']';
+        if (bare && !pick) text = text.replace(k, () => `<p>${esc(name)}${/[?:.!]$/.test(name) ? '' : ':'} ${tag}</p>`);
+        else text = text.includes(k) ? text.replace(k, () => tag) : text + `<p>${guid ? '' : esc(name) + ': '}${tag}</p>`;
       }
+      if (bare) text = text.replace(/<p>(\s*(?:<p>[\s\S]*?<\/p>\s*)+)<\/p>/, '$1');
     } else if (/match/.test(T) && lids.length || sameOpts && !/choice|true_false/.test(T)) {
       const cols = []; const seen = {};
       lids.forEach(l => labels(l).forEach(o => { const p = plain(o.html) || o.html; if (!(p in seen)) { seen[p] = o.id; cols.push({ id: o.id, html: o.html }); } }));
@@ -384,7 +396,8 @@ const QTI = (() => {
 
   /* ---------- whole files ---------- */
   function parseXml(s) {
-    const strip = String(s).replace(/^\uFEFF/, '').replace(/<!DOCTYPE[^>[]*(\[[^\]]*\])?[^>]*>/i, '').replace(/&(?!(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)([a-z]\w*);/gi, (m, a, b) => { const t = document.createElement('textarea'); t.innerHTML = m; return t.value === m ? '&amp;' + b + ';' : t.value; });
+    let strip = String(s).replace(/^\uFEFF/, '').replace(/<!DOCTYPE[^>[]*(\[[^\]]*\])?[^>]*>/i, '').replace(/&(?!(amp|lt|gt|quot|apos|#\d+|#x[\da-f]+);)([a-z]\w*);/gi, (m, a, b) => { const t = document.createElement('textarea'); t.innerHTML = m; return t.value === m ? '&amp;' + b + ';' : t.value; });
+    strip = strip.replace(/(\sxmlns:[\w.-]+=)("[^"]*\s[^"]*"|'[^']*\s[^']*')/g, '$1"urn:invalid"'); // Canvas puts two addresses in one namespace, which browsers reject
     const d = new DOMParser().parseFromString(strip, 'text/xml');
     const err = d.getElementsByTagName('parsererror')[0];
     if (err) throw new Error('This file is not valid XML. ' + err.textContent.split('\n').find(l => /error/i.test(l) && /line/.test(l))?.trim().slice(0, 140));
@@ -407,7 +420,7 @@ const QTI = (() => {
     for (const k in files) if (/\.(xml|qti)$/i.test(k) || Object.keys(files).length === 1) { try { docs[k] = parseXml(dec(files[k])); } catch (e) { errs.push(`${k}: ${e.message}`); } }
     const quizzes = [], mk = k => { const w = []; return { files, docs, base: k.includes('/') ? k.replace(/[^/]*$/, '') : '', rand, list: w, warn: m => { if (!w.includes(m)) w.push(m); } }; };
     const used = new Set();
-    const metas = Object.keys(docs).filter(k => nm(docs[k]) === 'quiz').map(k => ({ k, id: docs[k].getAttribute('identifier'), text: kids(docs[k], 'description')[0]?.textContent || '' }));
+    const metas = Object.keys(docs).filter(k => nm(docs[k]) === 'quiz').map(k => ({ k, id: docs[k].getAttribute('identifier'), text: kids(docs[k], 'description')[0]?.textContent || '', pts: num(kids(docs[k], 'points_possible')[0]?.textContent, 0) }));
     for (const k in docs) {
       const r = docs[k], t = nm(r);
       if (t === 'questestinterop') {
@@ -423,6 +436,8 @@ const QTI = (() => {
             }
           })(a, '');
           const id = a.getAttribute('ident') || k, dm = metas.find(m => m.id === id) || metas.find(m => ctx.base && m.k.startsWith(ctx.base)), introHtml = [dm ? htmlText(ctx, dm.text) : '', text1(ctx, a), text1(ctx, kids(a, 'section')[0])].filter(Boolean).join('');
+          const sum = Math.round(items.reduce((t, i) => t + (i.ints.length ? i.points || 0 : 0), 0) * 100) / 100;
+          if (dm?.pts > sum) ctx.warn(`Canvas gives this worksheet ${dm.pts} points, but the questions in this file add up to ${sum}. Some questions may not have been exported.`);
           if (items.length) quizzes.push({ id, title: a.getAttribute('title') || 'Untitled worksheet', introHtml, format: 'QTI 1.2', items, warnings: ctx.list, _p: /non_cc/.test(k) ? 1 : 0 });
         }
       } else if (t === 'assessmenttest') {
@@ -493,7 +508,7 @@ const Form = (() => {
       case 'text': {
         const i = el('input', { type: 'text', id: c.key, 'aria-label': c.label, autocomplete: 'off', spellcheck: false, placeholder: q.hint || '', value: v || '' });
         if (q.numeric) i.setAttribute('inputmode', 'decimal');
-        if (c.max) i.maxLength = c.max; i.style.width = Math.min(Math.max(q.len || 12, 6), 40) + 3 + 'ch'; c.track(i); if (!c.max) return i; const n = el('small', { className: 'count' }), cnt = () => chars(n, i, c.max); i.addEventListener('input', cnt); cnt(); return el('span', {}, i, n);
+        if (c.max) i.maxLength = c.max; if (q.label) i.setAttribute('aria-label', `${c.label}, ${q.label}`); if (q.wide) i.className = 'wide'; else i.style.width = Math.min(Math.max(q.len || 12, 6), 40) + 3 + 'ch'; c.track(i); if (!c.max) return i; const n = el('small', { className: 'count' }), cnt = () => chars(n, i, c.max); i.addEventListener('input', cnt); cnt(); return el('span', {}, i, n);
       }
       case 'essay': {
         const t = el('textarea', { id: c.key, 'aria-label': c.label, rows: Math.min(Math.max(q.lines || 6, 3), 24), placeholder: q.hint || '', value: v || '', autocomplete: 'off' });
@@ -887,7 +902,7 @@ const Pdf = (() => {
       if (it.section && it.section !== sec) { need(70); y -= 12; await text(it.section, { z: 14, f: { b: 1, c: 'blue' } }); } sec = it.section || '';
       if (it.intro) await flow(it.intro, { it: null });
       need(60); y -= 8; page.drawLine({ start: { x: MX, y }, end: { x: W - MX, y }, thickness: .5, color: GREY }); y -= 4;
-      await text([{ s: Util.label(it, i), b: 1 }, ...(it.points != null ? [{ s: `   ${it.points} ${it.points === 1 ? 'point' : 'points'}`, c: 'grey' }] : [])], { z: 11.5 }); y -= 2;
+      if (Util.label(it, i)) await text([{ s: Util.label(it, i), b: 1 }, ...(Util.points(it) ? [{ s: '   ' + Util.points(it), c: 'grey' }] : [])], { z: 11.5 }); y -= 2;
       await flow(it.html, { it, ans: k => st.ans[i + '.' + k] });
     }
     need(200); y -= 14; await text('Writing activity', { z: 14, f: { b: 1, c: 'blue' } });
@@ -955,6 +970,7 @@ const Pdf = (() => {
   function start(f, name, sha) {
     file = f; quiz = f.quiz; sigs = quiz.items.map(it => Form.sha(new TextEncoder().encode(JSON.stringify([it.html, it.ints]))).slice(0, 16));
     const saved = id => get(workKey(id)) || (src.id === id ? get('qform:' + id) : null);
+    Util.number(quiz.items);
     let old = saved(file.id), left = null; const prev = src.id && src.id !== file.id ? saved(src.id) : null;
     if (prev?.log && !prev.erased && prev.sig && !old?.log) { const n = old?.restarts || 0; [old, left] = carry(prev); old.restarts = Math.max(n, old.restarts || 0); } else if (prev?.erased && !old) old = prev;
     if (old?.log && !old.erased) { st = old; for (const k in st.ans) if (st.ans[k]?.sha256) st.ans[k].lost = true; }
@@ -964,14 +980,14 @@ const Pdf = (() => {
     if (old?.log && !old.erased) { rec.put('', 'R', Math.max(0, Date.now() - (st.saved || Date.now()))); $('resumed').hidden = false; $('resumed').textContent = 'Your earlier work has been restored.'; } else rec.put('', 'K', 0);
     if (left) { rec.put('', 'W', left.length); $('resumed').textContent = 'Your teacher has replaced this worksheet. Your answers to questions that did not change are still here.'; if (left.length) { const txt = left.map(x => x[1]).filter(v => typeof v === 'string' && v.length > 1); txt.forEach(rec.own); $('left').hidden = false; $('left').replaceChildren(el('p', { textContent: `${left.length} ${left.length === 1 ? 'answer was' : 'answers were'} for questions that changed or were removed. Answer those questions again.` }), ...(txt.length ? [el('p', { textContent: 'What you wrote for them:' }), ...txt.map(t => el('p', { style: 'white-space:pre-wrap', textContent: t }))] : [])); } }
     const bad = (quiz.warnings || []).filter(w => /missing|could not be found|no question text|not in the file|not valid XML/.test(w)); if (bad.length) { $('gaps').hidden = false; $('gaps').replaceChildren(el('p', { textContent: 'Part of this worksheet did not load. Show this to your teacher:' }), el('ul', {}, ...bad.map(w => el('li', { textContent: w })))); }
-    document.title = quiz.title; $('title').textContent = quiz.title; const top = Util.intro(quiz); $('intro').innerHTML = Util.clean(top.html) || `<p>${quiz.items.length} ${quiz.items.length === 1 ? 'question' : 'questions'}</p>`; extra = top.fields; st.extra ||= {}; extra.forEach((f, i) => { const x = el('input', { id: 'extra-' + i, required: true, autocomplete: 'off', maxLength: 200, value: st.extra[f] || '' }); x.addEventListener('input', () => { st.extra[f] = x.value; persist(); }); $('who').append(el('label', { className: 'f' }, f, x)); }); $('fail').hidden = true; $('who').hidden = $('work').hidden = false;
+    document.title = quiz.title; $('title').textContent = quiz.title; const top = Util.intro(quiz); $('intro').innerHTML = Util.clean(top.html) || `<p>${quiz.items.filter(i => i.ints.length).length} questions</p>`; extra = top.fields; st.extra ||= {}; extra.forEach((f, i) => { const x = el('input', { id: 'extra-' + i, required: true, autocomplete: 'off', maxLength: 200, value: st.extra[f] || '' }); x.addEventListener('input', () => { st.extra[f] = x.value; persist(); }); $('who').append(el('label', { className: 'f' }, f, x)); }); $('fail').hidden = true; $('who').hidden = $('work').hidden = false;
     for (const k of ['name', 'number', 'note']) { $(k).value = st[k]; $(k).addEventListener('input', () => { st[k] = $(k).value; persist(); }); }
     let sec = ''; const box = $('qs');
     quiz.items.forEach((it, i) => {
       if (it.section && it.section !== sec) box.append(el('h2', { className: 'sec', textContent: it.section })); sec = it.section || '';
       if (it.intro) box.append(el('div', { html: it.intro }));
       const body = el('div', { className: 'body', html: it.html }); body.querySelectorAll('[data-int]').forEach(p => { const k = i + '.' + p.dataset.int, q = it.ints[+p.dataset.int]; if (q) p.append(Form.control(q, ctx(k, q, i))); });
-      box.append(el('section', { className: 'q', id: 'q' + i, 'aria-label': Util.label(it, i) }, el('header', {}, Util.label(it, i), el('span', { textContent: it.points != null ? `${it.points} ${it.points === 1 ? 'point' : 'points'}` : '' })), body));
+      box.append(el('section', { className: 'q', id: 'q' + i, 'aria-label': Util.label(it, i) || 'Information' }, Util.label(it, i) ? el('header', {}, Util.label(it, i), el('span', { textContent: Util.points(it) })) : null, body));
       it.ints.forEach((q, j) => { if (q.kind === 'text' || q.kind === 'essay') fields.push(i + '.' + j); });
     });
     addEventListener('copy', rec.grab); addEventListener('cut', rec.grab);
