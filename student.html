@@ -41,6 +41,7 @@ small.count{color:var(--soft);font-size:15px;margin-left:6px}.count.full{color:v
 #toast{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);width:min(560px,calc(100vw - 32px));z-index:9;box-shadow:0 6px 24px #0005;margin:0;display:flex;gap:10px;align-items:start}#toast span{flex:1}
 #detail h2{margin-top:28px}.text+.legend{margin-top:10px}
 code{overflow-wrap:anywhere}
+.nocopy #qs,.nocopy #title,.nocopy #intro{-webkit-user-select:none;user-select:none}.nocopy #qs :is(textarea,input){-webkit-user-select:text;user-select:text}.tick{display:flex;gap:12px;font-weight:600}
 /* teacher */
 nav{display:flex;gap:4px;margin-top:18px}nav button{background:none;border-color:#fff8;color:#fff}nav button[aria-selected=true]{background:#fff;color:#1a458c}
 .make{display:grid;gap:40px}@media(min-width:980px){.make{grid-template-columns:minmax(0,430px) minmax(0,1fr)}.make>div:last-child{position:sticky;top:0;align-self:start;max-height:100vh;overflow:auto;padding:12px 4px}}.steps>section{padding:0 0 26px;margin-bottom:24px;border-bottom:1px solid var(--line)}
@@ -727,7 +728,7 @@ const Form = (() => {
 /* Writing activity: an edit log for each text answer, and readable measures worked out from it.
    Log rows. Text edit: [ms, field, kind, position, removed, inserted]. Other: [ms, field, kind, data]
    Text kinds: t typed, b deleted, p pasted, q moved from own answers, d dropped in, x cut, u undo or redo, r spelling or auto-fill, s changed by software
-   Other kinds: A answer set, C copied text (length, 1 if from question), O left the page, I came back, R page reloaded, G PDF generated, K page opened, W worksheet replaced (answers left behind) */
+   Other kinds: A answer set, C copied text (length, 1 if from question), O left the page, I came back, R page reloaded, G PDF generated, K page opened, N blocked try at copying question text, W worksheet replaced (answers left behind) */
 const Track = (() => {
   const TEXT = 'tbpqdxurs', IDLE = 30000, BURST = 2000, BIG = 25;
   const LIMITS = { wpm: 90, peak: 130, prod: 60, pastes: 10, bigPaste: 500, share: 35, away: 20, awayMin: 30, rhythm: 30, revise: 1, bulk: 0, soft: 0 };
@@ -762,7 +763,7 @@ const Track = (() => {
     const ed = log.filter(r => TEXT.includes(r[2])), typed = ed.filter(r => r[2] === 't'), end = log.length ? log[log.length - 1][0] : 0;
     // time
     let active = 0, prev = null, gone = 0, away = 0, awayN = 0, awayMax = 0, out = null;
-    for (const r of log) { if ('OIRKGW'.includes(r[2])) { if (r[2] === 'O') out = r[0]; if (r[2] === 'I' && out !== null) { const d = r[0] - out; if (d >= 1000) { awayN++; away += d; awayMax = Math.max(awayMax, d); } out = null; } if (r[2] === 'R') { gone += r[3] || 0; out = null; } prev = null; continue; } if (r[2] === 'C') continue; if (prev !== null && r[0] - prev <= IDLE) active += r[0] - prev; prev = r[0]; }
+    for (const r of log) { if ('OIRKGW'.includes(r[2])) { if (r[2] === 'O') out = r[0]; if (r[2] === 'I' && out !== null) { const d = r[0] - out; if (d >= 1000) { awayN++; away += d; awayMax = Math.max(awayMax, d); } out = null; } if (r[2] === 'R') { gone += r[3] || 0; out = null; } prev = null; continue; } if (r[2] === 'C' || r[2] === 'N') continue; if (prev !== null && r[0] - prev <= IDLE) active += r[0] - prev; prev = r[0]; }
     // typing speed and rhythm, from single keystrokes in the same answer
     const gaps = []; let run = [], peak = 0, tc = 0, tt = 0, p = null, pauses = 0;
     for (const r of ed) {
@@ -793,6 +794,7 @@ const Track = (() => {
       M('share', 'Share of final text not typed here', `${n1(share)}%`, `${L.share}% or less`, chars >= 40 && share > L.share, 'Much of your final text was pasted or inserted, not typed here.'),
       M('moved', 'Text moved within your own answers', moved.length ? `${moved.length}, ${pl(sum(moved.map(r => r[5].length)), 'character')}` : 'None', ''),
       M('copies', 'Copies made on this page', cop.length ? `${cop.length}, ${pl(sum(cop.map(r => r[3][0])), 'character')} (${pl(cop.filter(r => r[3][1]).length, 'copy').replace('copys', 'copies')} from question text)` : 'None', ''),
+      ...(log.some(r => r[2] === 'N') ? [M('tries', 'Tries to copy question text (blocked)', String(log.filter(r => r[2] === 'N').length), '')] : []),
       M('bulk', 'Blocks of text that arrived at once', bulk.length ? `${bulk.length}, largest ${pl(Math.max(...bulk.map(r => r[5].length)), 'character')}` : 'None', L.bulk ? `${L.bulk} or fewer` : 'None', bulk.length > L.bulk, 'A block of text appeared in one step without a paste. Dictation and writing tools can do this.'),
       M('soft', 'Changes made by software', soft.length ? `${soft.length}, ${pl(sum(soft.map(r => r[5].length)), 'character')}` : 'None', L.soft ? `${L.soft} or fewer` : 'None', soft.length > L.soft, 'Text was changed by a script or a browser extension.'),
       M('auto', 'Spelling corrections and auto-fill', auto.length ? String(auto.length) : 'None', ''),
@@ -803,7 +805,7 @@ const Track = (() => {
     ];
     return { list, warnings: list.filter(m => m.warn), raw: { open: end - gone, active, words, chars, wpm, peak, prod, pastes: size.length, pasteChars: sum(size), share, away, awayN, cv, rev } };
   }
-  const WORD = { t: 'Typed', b: 'Deleted', p: 'Pasted', q: 'Moved own text', d: 'Dropped in', x: 'Cut', u: 'Undo or redo', r: 'Spelling or auto-fill', s: 'Changed by software', A: 'Answer set', C: 'Copied', O: 'Left the page', I: 'Came back', R: 'Page reloaded', G: 'PDF generated', K: 'Page opened', W: 'Worksheet was replaced' };
+  const WORD = { t: 'Typed', b: 'Deleted', p: 'Pasted', q: 'Moved own text', d: 'Dropped in', x: 'Cut', u: 'Undo or redo', r: 'Spelling or auto-fill', s: 'Changed by software', A: 'Answer set', C: 'Copied', O: 'Left the page', I: 'Came back', R: 'Page reloaded', G: 'PDF generated', K: 'Page opened', W: 'Worksheet was replaced', N: 'Tried to copy question text' };
   return { recorder, measure, replay, LIMITS, TEXT, WORD, hms, BIG };
 })();
 </script>
@@ -1024,7 +1026,7 @@ const Pdf = (() => {
     const key = at + (part ? '#' + part : ''); src = { key, ...get(key) }; src.seed ||= Util.hex(crypto.getRandomValues(new Uint8Array(8)));
     const all = QTI.load([{ name: name.split('/').pop(), bytes }], seeded(src.seed)), sha = Form.sha(bytes);
     if (all.length > 1 && !all[part - 1]) { $('title').textContent = 'Choose a worksheet'; $('intro').innerHTML = '<p>This file holds more than one.</p>'; $('fail').hidden = false; $('fail').className = ''; $('fail').replaceChildren(...all.map((w, i) => el('p', {}, el('a', { className: 'btn', href: `?quiz=${encodeURIComponent(name)}&part=${i + 1}`, textContent: w.title })))); return; }
-    const w = all[Math.max(0, part - 1)] || all[0]; start({ id: sha.slice(0, 16) + (part ? '-' + part : ''), publicKey: set.publicKey, limits: set.limits, theme: set.theme, quiz: w }, name, sha);
+    const w = all[Math.max(0, part - 1)] || all[0]; start({ id: sha.slice(0, 16) + (part ? '-' + part : ''), publicKey: set.publicKey, limits: set.limits, theme: set.theme, noCopy: set.noCopy, quiz: w }, name, sha);
   }
   function carry(old) { // the teacher replaced the worksheet: keep answers to questions that are the same
     const map = {}, used = new Set(); old.sig.forEach((s, i) => { const j = sigs.findIndex((x, n) => x === s && !used.has(n)); if (j >= 0) { map[i] = j; used.add(j); } });
@@ -1056,7 +1058,10 @@ const Pdf = (() => {
       box.append(el('section', { className: 'q', id: 'q' + i, 'aria-label': Util.label(it, i) || 'Information' }, Util.label(it, i) ? el('header', {}, Util.label(it, i), el('span', { textContent: Util.points(it) })) : null, body));
       it.ints.forEach((q, j) => { if (q.kind === 'text' || q.kind === 'essay') fields.push(i + '.' + j); });
     });
-    addEventListener('copy', rec.grab); addEventListener('cut', rec.grab);
+    // Copying question text can be turned off. Answers stay copyable, and reading aloud and translation still work.
+    const guard = e => { if (file.noCopy === true && !/^(TEXTAREA|INPUT)$/.test(document.activeElement?.tagName || '')) { const s = getSelection(), over = ['qs', 'title', 'intro'].some(id => s.rangeCount && !s.isCollapsed && s.containsNode($(id), true)); if (over || !String(s).trim()) { e.preventDefault(); rec.put('', 'N', 0); toast('Copying the question text is turned off for this worksheet.'); return; } } rec.grab(e); };
+    document.documentElement.classList.toggle('nocopy', file.noCopy === true);
+    addEventListener('copy', guard); addEventListener('cut', guard); $('qs').addEventListener('dragstart', e => { if (file.noCopy === true && !e.target.closest?.('.order li,textarea,input')) e.preventDefault(); });
     let away = false; const out = () => { if (!away) { away = true; rec.put('', 'O', 0); flush(); } }, back = () => { if (away && document.visibilityState === 'visible') { away = false; rec.put('', 'I', 0); } };
     addEventListener('blur', out); addEventListener('focus', back); document.addEventListener('visibilitychange', () => document.hidden ? out() : document.hasFocus() && back()); addEventListener('pagehide', flush); addEventListener('pointerdown', back, true); addEventListener('keydown', back, true);
     measure().warnings.forEach(w => seen.add(w.id)); tick(true); flush();
