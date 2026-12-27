@@ -32,6 +32,9 @@ table{border-collapse:collapse;width:100%;font-size:15px}th,td{border:1px solid 
 /* student */
 .work{display:grid;gap:36px}@media(min-width:1000px){.work{grid-template-columns:minmax(0,1fr) 330px}.side{position:sticky;top:16px;align-self:start;max-height:calc(100vh - 32px);overflow:auto}}
 .side{border:2px solid var(--blue);border-radius:8px;padding:16px}.side dl{margin:0;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);font-size:15px}.side dt,.side dd{margin:0;padding:6px 4px;border-top:1px solid var(--line)}.side dd{font-weight:600}.side .bad{color:var(--red)}
+table.ans{table-layout:fixed;margin:12px 0;font-size:16px}table.ans th,table.ans td{border:0;padding:5px 14px 5px 0}table.ans th{font-weight:700;vertical-align:bottom}table.ans th:last-child,table.ans td:last-child{padding-right:0}table.ans [data-int]{margin:0}
+table.ans textarea{background:light-dark(#e2e1a6,#45451f);border-color:light-dark(#8b8a4d,#a3a261);border-radius:3px;resize:none;overflow:hidden;min-height:46px}table.ans .count{margin:0}
+@media(max-width:600px){table.ans thead,table.ans colgroup{display:none}table.ans tr:not([hidden]){display:block;padding:10px 0;border-top:1px solid var(--line)}table.ans td{display:block;padding:4px 0}table.ans td::before{content:attr(data-l);display:block;font-weight:600;font-size:15px}}
 input.wide{width:min(100%,46ch)}
 small.count{color:var(--soft);font-size:15px;margin-left:6px}.count.full{color:var(--red);font-weight:600}.cover input[aria-invalid=true]{border:3px solid #ff8a96}
 .id{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;max-width:640px;margin-top:18px}.cover label.f{color:#fff}.cover input{background:#fff!important;color:#121721}
@@ -116,7 +119,8 @@ const Util = (() => {
   const number = items => { let n = 0; items.forEach(it => it.n = it.ints.length ? ++n : 0); };
   const points = (it, unit) => !it.points || !it.ints.length ? '' : `${it.points} ${unit || (it.points === 1 ? 'point' : 'points')}`;
   // "Maximum 250 characters" in a title limits the text answers of that question
-  const maxChars = it => { const m = /maximum\s+(\d[\d, ]*)\s*characters?\b/i.exec(it?.title || ''); return m ? parseInt(m[1].replace(/\D/g, ''), 10) || 0 : 0; };
+  const maxChars = (it, q) => q?.max && (q.kind === 'text' || q.kind === 'essay') ? q.max : textMax(it);
+  const textMax = it => { const m = /maximum\s+(\d[\d, ]*)\s*characters?\b/i.exec(it?.title || ''); return m ? parseInt(m[1].replace(/\D/g, ''), 10) || 0 : 0; };
   // [[Label]] in the instructions becomes a required field at the top of the page
   const TOKEN = /\[\[((?:(?!\]\]|\[\[)[\s\S])+)\]\]/g;
   function intro(quiz) {
@@ -271,7 +275,7 @@ const QTI = (() => {
       const f = ctx.docs[norm(ctx.base, at(s, 'href') || '')]; const b = f && all(f, 'stimulusbody')[0];
       if (b) it.html += `<div>${inner(b)}</div>`;
     }
-    it.html = clean(it.html + (body ? inner(body) : ''));
+    it.html = clean(it.html + (body ? inner(body) : '')); tables(it, ctx);
     if (!body) ctx.warn(`"${it.title}" has no question text.`);
     return it;
   }
@@ -391,6 +395,34 @@ const QTI = (() => {
       else { if (!/essay/.test(T)) ctx.warn(`"${it.title}" has no answer area that this app recognises. A text box is shown.`); text += add({ kind: 'essay', lines: 8 }); }
     }
     it.html = clean(text);
+    return tables(it, ctx);
+  }
+
+  /* ---------- answer tables ----------
+     [[table 6 rows: Config Name | Why? (maximum 150 characters)]] in a question's text makes a table to type in.
+     [[table 3+ rows: ...]] starts with 3 rows and lets the student add more. Every cell is its own text answer. */
+  const SPEC = /(?:<p\b[^>]*>\s*)?\[\[(?:\s|&nbsp;)*table(?:\s|&nbsp;)+(\d+)(?:\s|&nbsp;)*(\+)?(?:\s|&nbsp;)*(?:rows?)?(?:\s|&nbsp;)*:((?:(?!\]\]|\[\[)[\s\S])+)\]\](?:\s*<\/p>)?/gi;
+  function tables(it, ctx) {
+    if (SPEC.test(it.html)) {
+      SPEC.lastIndex = 0;
+      if (it.ints.every(q => q.kind === 'essay' || q.kind === 'text')) { it.ints = []; it.html = it.html.replace(/<(div|span) data-int="\d+"><\/\1>/g, ''); } // the table takes the place of the answer box
+      it.html = it.html.replace(SPEC, (m, n, plus, cols) => {
+        const heads = cols.split('|').map(plain).filter(Boolean).slice(0, 6), rows = Math.min(40, Math.max(1, +n)), all = plus ? Math.min(40, rows + 20) : rows, w = heads.map(h => Math.sqrt(Math.min(60, Math.max(8, h.length)))), sum = w.reduce((a, b) => a + b, 0);
+        if (!heads.length) return m;
+        let h = `<table class="ans"><colgroup>${w.map(x => `<col width="${Math.round(x / sum * 100)}%">`).join('')}</colgroup><thead><tr>${heads.map(x => `<th>${esc(x)}</th>`).join('')}</tr></thead><tbody>`;
+        for (let r = 1; r <= all; r++) h += `<tr${r > rows ? ' data-x="1"' : ''}>` + heads.map(x => { it.ints.push({ kind: 'text', cell: true, label: `${x.replace(/\s*\(?\s*maximum\s+[\d, ]+characters?\s*\)?\s*/i, ' ').trim()}, row ${r}`, max: Util.maxChars({ title: x }), ...(r > rows ? { extra: true } : {}) }); return `<td data-l="${esc(x)}"><span data-int="${it.ints.length - 1}"></span></td>`; }).join('') + '</tr>';
+        return h + '</tbody></table>';
+      });
+    }
+    SPEC.lastIndex = 0;
+    if (/\[\[(?:\s|&nbsp;)*table\b/i.test(it.html)) ctx.warn(`"${it.title}" has an answer table that is not written correctly. Write it like this: [[table 6 rows: First column | Second column]]`);
+    // a table drawn in the question with a blank alone in a cell gets the same look
+    if (/<table/.test(it.html) && /data-int/.test(it.html)) {
+      const d = new DOMParser().parseFromString(it.html, 'text/html'); let hit = false;
+      d.querySelectorAll('table:not(.ans)').forEach(t => { const head = t.rows[0] && !t.rows[0].querySelector('[data-int]') ? [...t.rows[0].cells].map(c => plain(c.innerHTML)) : [];
+        [...t.rows].forEach((r, ri) => [...r.cells].forEach((c, ci) => { const s = c.querySelectorAll('[data-int]'), q = s.length === 1 && it.ints[+s[0].dataset.int]; if (!q || q.kind !== 'text' || c.textContent.trim()) return; hit = true; t.classList.add('ans'); q.cell = true; q.label = `${head[ci] || 'Column ' + (ci + 1)}, row ${head.length ? ri : ri + 1}`; q.max = Util.maxChars({ title: head[ci] }) || 0; if (head[ci]) c.dataset.l = head[ci]; c.replaceChildren(s[0]); })); });
+      if (hit) it.html = d.body.innerHTML;
+    }
     return it;
   }
 
@@ -482,7 +514,7 @@ const Form = (() => {
   const chars = (n, f, max) => { const k = f.value.length; n.textContent = ` ${k.toLocaleString('en')} of ${max.toLocaleString('en')} characters`; n.classList.toggle('full', k >= max); };
   // ctx: {key, label, get, set, track, order(list, flag)}
   function control(q, c) {
-    const v = c.get();
+    const v = c.get(); if (q.max && q.cell) c = { ...c, max: q.max };
     switch (q.kind) {
       case 'choice': {
         const box = el('div', { className: 'opts', role: q.multi ? 'group' : 'radiogroup', 'aria-label': c.label });
@@ -505,7 +537,10 @@ const Form = (() => {
         c.order(q.opts, q.shuffle).forEach(o => s.append(el('option', { value: o.id, textContent: name(o) })));
         s.value = v || ''; s.addEventListener('change', () => c.set(s.value || null)); return s;
       }
-      case 'text': {
+      case 'text': if (q.cell) { // one cell of an answer table: grows with its text
+        const t = el('textarea', { id: c.key, rows: 1, 'aria-label': `${c.label}, ${q.label || ''}`, value: v || '', autocomplete: 'off' }), n = el('small', { className: 'count' }), fit = () => { t.style.height = 'auto'; if (t.scrollHeight) t.style.height = t.scrollHeight + 3 + 'px'; if (c.max) chars(n, t, c.max); };
+        if (c.max) t.maxLength = c.max; t.addEventListener('input', fit); fit(); new ResizeObserver(() => { if (t._w !== t.clientWidth) { t._w = t.clientWidth; fit(); } }).observe(t); c.track(t); return el('span', {}, t, c.max ? n : null);
+      } else {
         const i = el('input', { type: 'text', id: c.key, 'aria-label': c.label, autocomplete: 'off', spellcheck: false, placeholder: q.hint || '', value: v || '' });
         if (q.numeric) i.setAttribute('inputmode', 'decimal');
         if (c.max) i.maxLength = c.max; if (q.label) i.setAttribute('aria-label', `${c.label}, ${q.label}`); if (q.wide) i.className = 'wide'; else i.style.width = Math.min(Math.max(q.len || 12, 6), 40) + 3 + 'ch'; c.track(i); if (!c.max) return i; const n = el('small', { className: 'count' }), cnt = () => chars(n, i, c.max); i.addEventListener('input', cnt); cnt(); return el('span', {}, i, n);
@@ -579,6 +614,10 @@ const Form = (() => {
       case 'hotspot': case 'gorder': case 'gpairs': case 'ggap': case 'point': return stage(q, c);
     }
     return el('p', { textContent: 'This question type cannot be shown.' });
+  }
+  function addRows(body) { // tables that start short: show used rows, and a button for the next one
+    body.querySelectorAll('table.ans').forEach(t => { const x = [...t.querySelectorAll('tr[data-x]')]; if (!x.length) return; let last = -1; x.forEach((r, i) => { if ([...r.querySelectorAll('textarea')].some(f => f.value)) last = i; }); x.forEach((r, i) => r.hidden = i > last);
+      const b = el('button', { type: 'button', textContent: 'Add a row', onclick: () => { const r = x.find(r => r.hidden); if (r) { r.hidden = false; r.querySelector('textarea').focus(); } b.hidden = !x.some(r => r.hidden); } }); b.hidden = !x.some(r => r.hidden); t.after(b); });
   }
   const size = n => n < 1024 ? n + ' bytes' : n < 1048576 ? Math.round(n / 1024) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
   const sha = b => Util.hex(Noble.sha256(b));
@@ -664,7 +703,7 @@ const Form = (() => {
   }
   const KIND = { choice: 'Multiple choice', select: 'Drop-down', text: 'Short answer', essay: 'Written answer', order: 'Ordering', match: 'Matching', pairs: 'Pairing', gaps: 'Fill the gaps', hottext: 'Highlight text', slider: 'Slider', upload: 'File upload', hotspot: 'Picture areas', gorder: 'Picture ordering', gpairs: 'Picture joining', ggap: 'Picture labels', point: 'Point on picture', draw: 'Drawing' };
   const kindName = q => q.kind === 'choice' && q.multi ? 'Multiple answers' : KIND[q.kind] || q.kind;
-  return { control, answer, picture, loadImg, el, name, size, sha, kindName, GRAPHIC: ['hotspot', 'gorder', 'gpairs', 'ggap', 'point', 'draw'] };
+  return { addRows, control, answer, picture, loadImg, el, name, size, sha, kindName, GRAPHIC: ['hotspot', 'gorder', 'gpairs', 'ggap', 'point', 'draw'] };
 })();
 </script>
 <script>
@@ -831,7 +870,7 @@ const Pdf = (() => {
         if (t === 'hr') { flush(); out.push({ t: 'hr' }); continue; }
         if (t === 'img') { flush(); out.push({ t: 'img', src: c.getAttribute('src') || '', alt: c.alt, w: +c.getAttribute('width'), h: +c.getAttribute('height'), ind: st.ind }); continue; }
         if (t === 'audio' || t === 'video') { flush(); out.push({ t: 'p', runs: [{ s: `[${t} clip in the online worksheet]`, i: 1 }], ind: st.ind }); continue; }
-        if (t === 'table') { flush(); const rows = [...c.rows].map(r => [...r.cells].map(x => ({ span: x.colSpan, head: x.localName === 'th', b: blocks(x.innerHTML, ints).out }))); if (rows.flat().some(x => x.b.some(b => b.t === 'int'))) rows.flat().forEach(x => out.push(...x.b)); else out.push({ t: 'table', rows }); continue; }
+        if (t === 'table') { flush(); const rows = [...c.rows].map(r => Object.assign([...r.cells].map(x => ({ span: x.colSpan, head: x.localName === 'th', b: blocks(x.innerHTML, ints).out })), { x: r.dataset.x })), pc = [...c.querySelectorAll('col')].map(k => parseFloat(k.getAttribute('width')) || 0), ps = pc.reduce((a, b) => a + b, 0); if (rows.flat().some(x => x.b.some(b => b.t === 'int'))) rows.flat().forEach(x => out.push(...x.b)); else out.push({ t: 'table', rows, w: pc.length && pc.every(k => k > 0) ? pc.map(k => k / ps) : null }); continue; }
         const f = { ...st.f }; if (/^(b|strong|th|h\d|dt)$/.test(t)) f.b = 1; if (/^(i|em|cite|var|dfn)$/.test(t)) f.i = 1; if (/^(code|kbd|samp|pre|tt)$/.test(t)) f.m = 1; if (t === 'sub') f.r = -.2; if (t === 'sup') f.r = .35; if (t === 'u') f.u = 1; if (t === 's' || t === 'del') f.k = 1;
         const blk = /^(p|div|h\d|li|ul|ol|blockquote|pre|section|article|figure|figcaption|dl|dt|dd|address|header|footer|main|center|details|summary)$/.test(t); if (blk) flush();
         const n2 = { ...st, f, pre: st.pre || t === 'pre' }; if (/^h\d$/.test(t)) n2.z = 12.5; if (t === 'ul' || t === 'ol' || t === 'blockquote' || t === 'dd') { n2.ind = st.ind + 16; n2.list = t; n2.no = { v: (+c.getAttribute('start') || 1) - 1 }; } if (t === 'li') { st.no && st.no.v++; n2.li = [st.list === 'ol' ? st.no.v + '.' : '•']; }
@@ -871,13 +910,22 @@ const Pdf = (() => {
     }
     async function image(src, w, h, ind = 0, max = 300) { const e = src && await embed(src); if (!e) return false; let iw = w || (h ? h * e.width / e.height : e._w || e.width), ih = h || iw * e.height / e.width; iw *= .75; ih *= .75; const k = Math.min(1, (W - 2 * MX - ind) / iw, max / ih); iw *= k; ih *= k; need(ih + 8); y -= ih + 4; page.drawImage(e, { x: MX + ind, y, width: iw, height: ih }); y -= 4; return true; }
     const val = v => v ? [{ s: v, b: 1, u: 1, c: 'blue' }] : [{ s: '________', c: 'grey' }];
-    const fill = (runs, x) => runs.flatMap(r => r.int != null ? val(Form.answer(x.it.ints[r.int], x.ans(r.int))[0]) : r.gap != null ? val(x.gap?.(r.gap)) : r.ht != null ? [x.ht?.includes(r.ht) ? { ...r, b: 1, u: 1, c: 'blue' } : { ...r, u: 1 }] : [r]);
-    async function table(rows, x) {
-      const n = Math.max(1, ...rows.map(r => r.reduce((a, c) => a + (c.span || 1), 0))), cw = (W - 2 * MX) / n; y -= 4;
-      for (const r of rows) { const cells = r.map(c => layout(c.b.filter(b => b.t === 'p').flatMap((b, i) => [...(i ? [{ s: '\n' }] : []), ...fill(b.runs, x)]).map(q => c.head ? { ...q, b: 1 } : q), cw * (c.span || 1) - 10, 9.5)); const h = Math.min(Math.max(1, ...cells.map(l => l.length)) * 13 + 8, H - MT - MB); need(h); let cx = MX; for (let i = 0; i < r.length; i++) { const w = cw * (r[i].span || 1); page.drawRectangle({ x: cx, y: y - h, width: w, height: h, borderColor: GREY, borderWidth: .5 }); let ty = y - 13; for (const l of cells[i]) { for (const p of l.p) if (ok(p.s)) page.drawText(p.s, { x: cx + 5 + p.x, y: ty + (p.r.r || 0) * 9, size: p.z, font: ff(p.r), color: col[p.r.c || 'ink'] }); else { const g = await raster(p.s, p.r, p.z); page.drawImage(g.e, { x: cx + 5 + p.x, y: ty - g.d, width: g.w, height: g.h }); } ty -= 13; } cx += w; } y -= h; }
+    const fill = (runs, x) => runs.flatMap(r => r.int != null ? x.it.ints[r.int].cell ? [{ s: x.ans(r.int) || '–', c: x.ans(r.int) ? 'blue' : 'grey' }] : val(Form.answer(x.it.ints[r.int], x.ans(r.int))[0]) : r.gap != null ? val(x.gap?.(r.gap)) : r.ht != null ? [x.ht?.includes(r.ht) ? { ...r, b: 1, u: 1, c: 'blue' } : { ...r, u: 1 }] : [r]);
+    async function table(rows, x, widths) {
+      rows = rows.filter(r => !r.x || r.some(c => c.b.some(b => b.t === 'p' && b.runs.some(q => q.int != null && x.ans(q.int)))));
+      const n = Math.max(1, ...rows.map(r => r.reduce((a, c) => a + (c.span || 1), 0))), full = W - 2 * MX, cw = widths?.length === n ? widths.map(w => w * full) : Array(n).fill(full / n); y -= 4;
+      for (const r of rows) {
+        let k = 0; const ws = r.map(c => { let w = 0; for (let i = 0; i < (c.span || 1); i++) w += cw[k++] || 0; return w; });
+        const cells = r.map((c, i) => layout(c.b.filter(b => b.t === 'p').flatMap((b, j) => [...(j ? [{ s: '\n' }] : []), ...fill(b.runs, x)]).map(q => c.head ? { ...q, b: 1 } : q), ws[i] - 10, 9.5)), total = Math.max(1, ...cells.map(l => l.length));
+        for (let from = 0; from < total;) { // a tall row carries on over the page
+          let room = Math.floor((y - MB - 8) / 13); if (room < Math.min(3, total - from)) { add(); room = Math.floor((y - MB - 8) / 13); } const take = Math.min(room, total - from), h = take * 13 + 8; let cx = MX;
+          for (let i = 0; i < r.length; i++) { page.drawRectangle({ x: cx, y: y - h, width: ws[i], height: h, borderColor: GREY, borderWidth: .5 }); let ty = y - 13; for (const l of cells[i].slice(from, from + take)) { for (const p of l.p) if (ok(p.s)) page.drawText(p.s, { x: cx + 5 + p.x, y: ty + (p.r.r || 0) * 9, size: p.z, font: ff(p.r), color: col[p.r.c || 'ink'] }); else { const g = await raster(p.s, p.r, p.z); page.drawImage(g.e, { x: cx + 5 + p.x, y: ty - g.d, width: g.w, height: g.h }); } ty -= 13; } cx += ws[i]; }
+          y -= h; from += take;
+        }
+      }
       y -= 6;
     }
-    async function flow(html, x, o = {}) { let first = true; for (const b of blocks(html, x.it?.ints).out) { if (b.t === 'p') { await text([...(b.bul ? [{ s: b.bul + ' ' }] : []), ...fill(b.runs, x)], { ind: (o.ind || 0) + (b.ind || 0), z: b.z || o.z, mark: first ? o.mark : null }); y -= o.gap ?? 4; } else if (b.t === 'img') { const done = await image(b.src, b.w, b.h, (o.ind || 0) + (b.ind || 0)); if (first && o.mark && done) o.mark(y + 6); if (!done && b.alt) await text(`[${b.alt}]`, { ind: o.ind }); } else if (b.t === 'table') await table(b.rows, x); else if (b.t === 'hr') { need(10); y -= 6; page.drawLine({ start: { x: MX, y }, end: { x: W - MX, y }, thickness: .5, color: GREY }); y -= 4; } else if (b.t === 'int') await answer(x.it.ints[b.i], x.ans(b.i), x); first = false; } if (first && o.mark) await text(' ', { ind: o.ind, mark: o.mark }); }
+    async function flow(html, x, o = {}) { let first = true; for (const b of blocks(html, x.it?.ints).out) { if (b.t === 'p') { await text([...(b.bul ? [{ s: b.bul + ' ' }] : []), ...fill(b.runs, x)], { ind: (o.ind || 0) + (b.ind || 0), z: b.z || o.z, mark: first ? o.mark : null }); y -= o.gap ?? 4; } else if (b.t === 'img') { const done = await image(b.src, b.w, b.h, (o.ind || 0) + (b.ind || 0)); if (first && o.mark && done) o.mark(y + 6); if (!done && b.alt) await text(`[${b.alt}]`, { ind: o.ind }); } else if (b.t === 'table') await table(b.rows, x, b.w); else if (b.t === 'hr') { need(10); y -= 6; page.drawLine({ start: { x: MX, y }, end: { x: W - MX, y }, thickness: .5, color: GREY }); y -= 4; } else if (b.t === 'int') await answer(x.it.ints[b.i], x.ans(b.i), x); first = false; } if (first && o.mark) await text(' ', { ind: o.ind, mark: o.mark }); }
     const none = () => text('No answer', { ind: 12, f: { i: 1, c: 'red' } });
     async function answer(q, v, x) {
       y -= 3;
@@ -908,7 +956,7 @@ const Pdf = (() => {
     need(200); y -= 14; await text('Writing activity', { z: 14, f: { b: 1, c: 'blue' } });
     await text('These figures were measured while the student worked. They are indicators of how the document was written. Dictation, spelling tools and assistive software can change them.', { z: 9.5, f: { c: 'grey' } });
     const cell = (s, f = {}) => ({ b: [{ t: 'p', runs: [{ s, ...f }] }] });
-    await table([['Measure', 'Result', 'Expected', ''].map(s => ({ ...cell(s), head: true })), ...M.list.map(m => [cell(m.label), cell(m.value), cell(m.limit || '–'), cell(m.warn ? 'Outside expected' : m.limit && m.value !== 'Not enough typing yet' ? 'OK' : '', m.warn ? { b: 1, c: 'red' } : { c: 'grey' })])], {});
+    await table([['Measure', 'Result', 'Expected', 'Status'].map(s => ({ ...cell(s), head: true })), ...M.list.map(m => [cell(m.label), cell(m.value), cell(m.limit || '–'), cell(m.warn ? 'Outside expected' : m.limit && m.value !== 'Not enough typing yet' ? 'OK' : '', m.warn ? { b: 1, c: 'red' } : { c: 'grey' })])], {});
     for (const m of M.warnings) await text(`${m.label}: ${m.msg}`, { z: 9.5 });
     if (st.note) { y -= 6; await text([{ s: 'Student’s comment: ', b: 1 }, { s: st.note }]); }
     y -= 6; await text(`An encrypted fingerprint of this document and its edit history are stored in this file. Only the teacher can read them. Key ${info.keyId}.`, { z: 8.5, f: { c: 'grey' } });
@@ -987,6 +1035,7 @@ const Pdf = (() => {
       if (it.section && it.section !== sec) box.append(el('h2', { className: 'sec', textContent: it.section })); sec = it.section || '';
       if (it.intro) box.append(el('div', { html: it.intro }));
       const body = el('div', { className: 'body', html: it.html }); body.querySelectorAll('[data-int]').forEach(p => { const k = i + '.' + p.dataset.int, q = it.ints[+p.dataset.int]; if (q) p.append(Form.control(q, ctx(k, q, i))); });
+      Form.addRows(body);
       box.append(el('section', { className: 'q', id: 'q' + i, 'aria-label': Util.label(it, i) || 'Information' }, Util.label(it, i) ? el('header', {}, Util.label(it, i), el('span', { textContent: Util.points(it) })) : null, body));
       it.ints.forEach((q, j) => { if (q.kind === 'text' || q.kind === 'essay') fields.push(i + '.' + j); });
     });
@@ -995,7 +1044,7 @@ const Pdf = (() => {
     addEventListener('blur', out); addEventListener('focus', back); document.addEventListener('visibilitychange', () => document.hidden ? out() : document.hasFocus() && back()); addEventListener('pagehide', flush); addEventListener('pointerdown', back, true); addEventListener('keydown', back, true);
     measure().warnings.forEach(w => seen.add(w.id)); tick(true); flush();
   }
-  const ctx = (k, q, i) => ({ key: 'a' + k.replace('.', '-'), max: Util.maxChars(quiz.items[i]), label: `${Util.label(quiz.items[i], i)}, ${Form.kindName(q).toLowerCase()}`, get: () => st.ans[k] ?? null,
+  const ctx = (k, q, i) => ({ key: 'a' + k.replace('.', '-'), max: Util.maxChars(quiz.items[i], q), label: `${Util.label(quiz.items[i], i)}, ${Form.kindName(q).toLowerCase()}`, get: () => st.ans[k] ?? null,
     set: v => { if (v == null) delete st.ans[k]; else st.ans[k] = v; if (!q.kind.match(/^(text|essay)$/)) rec.put(k, 'A', v); },
     track: e => syncs.push(rec.attach(e, k, v => { if (v == null) delete st.ans[k]; else st.ans[k] = v; })),
     order: (list, on) => { if (!on) return list.slice(); const id = k + '|' + list.map(o => o.id).join(); if (!st.order[id]) { const free = list.filter(o => !o.fixed); for (let a = free.length - 1; a > 0; a--) { const b = Math.floor(Math.random() * (a + 1)); [free[a], free[b]] = [free[b], free[a]]; } st.order[id] = list.map(o => o.fixed ? o.id : free.shift().id); } return st.order[id].map(x => list.find(o => o.id === x)); } });
@@ -1005,13 +1054,13 @@ const Pdf = (() => {
   function tick(now) { if (due && !now) return; due = true; setTimeout(() => { due = false; const m = measure(); $('stats').replaceChildren(...m.list.filter(x => LIVE.includes(x.id) || x.warn).flatMap(x => [el('dt', { textContent: x.label, className: x.warn ? 'bad' : '' }), el('dd', { textContent: x.value, className: x.warn ? 'bad' : '' })])); $('alerts').replaceChildren(...(m.warnings.length ? [el('div', { className: 'warn' }, el('ul', {}, ...m.warnings.map(w => el('li', { textContent: w.msg }))))] : [])); const fresh = m.warnings.filter(w => !seen.has(w.id)); seen = new Set(m.warnings.map(w => w.id)); if (fresh.length) toast(fresh.map(w => w.msg).join(' ')); }, now ? 0 : 900); }
   let tt; const toast = s => { $('toast').hidden = false; $('toast').replaceChildren(el('span', { textContent: s }), el('button', { className: 'link', textContent: 'Close', onclick: () => $('toast').hidden = true })); clearTimeout(tt); tt = setTimeout(() => $('toast').hidden = true, 9000); };
 
-  const blank = () => quiz.items.flatMap((it, i) => it.ints.some((q, j) => st.ans[i + '.' + j] == null) ? [i] : []);
+  const blank = () => quiz.items.flatMap((it, i) => it.ints.some((q, j) => !q.extra && st.ans[i + '.' + j] == null) ? [i] : []);
   $('gen').addEventListener('click', () => {
     const m = $('missing'); m.hidden = true; syncs.forEach(f => f());
     const top = [['name', 'your name'], ['number', 'your student number'], ...extra.map((f, i) => ['extra-' + i, f])], empty = top.filter(([id]) => !$(id).value.trim()); top.forEach(([id]) => $(id).setAttribute('aria-invalid', !$(id).value.trim()));
     if (empty.length) { m.hidden = false; m.replaceChildren(el('p', { textContent: `Fill in these fields at the top of the page first: ${empty.map(e => e[1]).join(', ')}.` }), el('button', { textContent: 'Go to the first one', onclick: () => $(empty[0][0]).focus() })); return; }
-    const long = fields.filter(k => { const x = Util.maxChars(quiz.items[+k.split('.')[0]]); return x && (st.ans[k] || '').length > x; }).map(k => +k.split('.')[0]);
-    if (long.length) { m.hidden = false; m.replaceChildren(el('p', {}, 'Shorten these answers to fit the character limit: ', ...long.flatMap((i, n) => [n ? '; ' : '', el('a', { href: '#q' + i, textContent: Util.label(quiz.items[i], i) })]))); return; }
+    const long = fields.filter(k => { const [a, b] = k.split('.'), x = Util.maxChars(quiz.items[a], quiz.items[a].ints[b]); return x && (st.ans[k] || '').length > x; }).map(k => +k.split('.')[0]);
+    if (long.length) { m.hidden = false; m.replaceChildren(el('p', {}, 'Shorten these answers to fit the character limit: ', ...[...new Set(long)].flatMap((i, n) => [n ? '; ' : '', el('a', { href: '#q' + i, textContent: Util.label(quiz.items[i], i) })]))); return; }
     const b = blank(), lost = Object.values(st.ans).filter(v => v?.lost);
     if (b.length || lost.length) { m.hidden = false; m.replaceChildren(...(b.length ? [el('p', {}, 'Not fully answered: ', ...b.flatMap((i, n) => [n ? '; ' : '', el('a', { href: '#q' + i, textContent: Util.label(quiz.items[i], i) })]))] : []), ...(lost.length ? [el('p', { textContent: `Choose these files again, or they will not be attached: ${lost.map(v => v.name).join(', ')}.` })] : []), el('button', { textContent: 'Generate anyway', onclick: () => { m.hidden = true; make(); } })); return; }
     make();
