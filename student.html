@@ -60,7 +60,7 @@ nav{display:flex;gap:4px;margin-top:18px}nav button{background:none;border-color
 <main class="band"><div class="in">
 <div id="fail" class="warn" hidden><p id="failmsg"></p><label class="btn">Choose the files<input type="file" id="pick" multiple accept=".json,.zip,.xml,.qti,.imscc" hidden></label></div>
 <div id="work" class="work" hidden><div>
-<p id="notice"><strong>This worksheet records how you write.</strong> It keeps every edit, paste, copy and time you leave the page. Your PDF will hold that history, encrypted so that only your teacher can read it, and a summary that you can read too. Nothing is sent anywhere. You hand in the PDF yourself.</p>
+<p id="notice"><strong>This worksheet records how you write.</strong> It keeps every edit, paste, copy and time you leave the page. It also notes your browser and any browser extensions it can see changing this page. Your PDF will hold that record, encrypted so that only your teacher can read it, and a summary that you can read too. Nothing is sent anywhere. You hand in the PDF yourself.</p>
 <p id="resumed" class="hint" hidden></p><div id="left" class="warn" hidden></div><div id="gaps" class="warn" hidden></div>
 <div id="qs"></div>
 <section class="q"><h2>Finish</h2><label class="f">Comment on your writing activity (optional)<textarea id="note" rows="3" maxlength="2000"></textarea></label><p class="hint">For example, say if you used dictation or a spelling tool, or what you quoted. This is printed in your PDF.</p>
@@ -987,9 +987,40 @@ const Pdf = (() => {
 })();
 </script>
 <script>
+/* Browser and extensions. No browser lets a page list its extensions, so this only notes marks that extensions leave on this page:
+   added elements, added attributes and links to extension files. It does not probe for extensions. Values and random ids are not kept. */
+const Env = (() => {
+  const OWN = /^(class|id|style|lang|dir|role|type|name|value|rows|cols|placeholder|maxlength|max|min|step|accept|autocomplete|spellcheck|inputmode|required|disabled|checked|selected|hidden|for|href|download|src|alt|title|width|height|tabindex|draggable|multiple|charset|content|rel|colspan|rowspan|scope|open|start|reversed|controls|aria-.+|data-(int|gap|ht|x|l|id))$/;
+  const PAGE = 'http://www.w3.org/1999/xhtml', LINK = /\b(chrome|moz|safari-web|safari|ms-browser|edge|opera)-extension:\/\/([^\/"')\s]+)/gi;
+  const tidy = s => String(s).replace(/[\da-f]{8}-[\da-f-]{27}|[\da-f]{12,}|\d{4,}/gi, '…').slice(0, 60);
+  const cls = e => (typeof e.className === 'string' ? e.className.trim().split(/\s+/).filter(Boolean).slice(0, 2) : []);
+  const describe = e => tidy(`<${e.localName}${e.id ? '#' + e.id : ''}${cls(e).map(c => '.' + c).join('')}>`);
+  let ownStyle = null;
+  const expected = e => { const p = e.parentElement; if (p === document.documentElement) return /^(head|body)$/.test(e.localName); if (p === document.head) return /^(meta|title)$/.test(e.localName) || e === ownStyle || e.localName === 'link' && e.rel === 'icon'; if (p === document.body) return e.matches('header.band,main.band,#toast,a[download]') || e.localName === 'script' && !e.src; return true; };
+  function scan() {
+    ownStyle ||= document.head.querySelector('style'); const out = new Set(), links = s => { for (const m of String(s || '').matchAll(LINK)) out.add(/^[a-p]{32}$/.test(m[2]) ? `${m[1].toLowerCase()}-extension:${m[2]}` : `${m[1].toLowerCase()}-extension`); };
+    for (const c of document.documentElement.classList) if (c !== 'nocopy') out.add(tidy(`html.${c}`)); for (const c of document.body.classList) out.add(tidy(`body.${c}`));
+    for (const e of document.querySelectorAll('*')) {
+      if (e.namespaceURI !== PAGE) continue; const t = e.localName, field = /^(textarea|input)$/.test(t);
+      if (t.includes('-') || /^(iframe|object|embed)$/.test(t) || !expected(e)) out.add(describe(e));
+      if (field || !e.closest('.q .body')) for (const a of e.attributes) if (!OWN.test(a.name)) out.add(tidy(`${/^(html|body)$/.test(t) || field ? t : 'page'}[${a.name}]`));
+      if (/^(img|script|link|iframe|video|audio|source)$/.test(t)) links(e.getAttribute('src') || e.getAttribute('href')); else if (t === 'style' && e !== ownStyle) links(e.textContent.slice(0, 20000));
+    }
+    try { performance.getEntriesByType('resource').forEach(r => links(r.name)); } catch { }
+    return [...out].slice(0, 60);
+  }
+  function watch(st, save) { // st.ext: mark -> when it was first seen
+    st.ext ||= {}; const go = () => { let n = 0; for (const m of scan()) if (!(m in st.ext) && Object.keys(st.ext).length < 100) { st.ext[m] = Math.max(0, Date.now() - st.t0); n++; } if (n) save(); };
+    go(); [500, 2000, 5000].forEach(t => setTimeout(go, t)); setInterval(go, 15000); addEventListener('focusin', () => setTimeout(go, 1500)); return go;
+  }
+  const facts = () => ({ plugins: [...navigator.plugins || []].map(p => p.name).slice(0, 30), pdf: navigator.pdfViewerEnabled ?? null, brands: (navigator.userAgentData?.brands || []).map(b => `${b.brand} ${b.version}`), language: navigator.language, screen: `${screen.width} × ${screen.height}`, touch: navigator.maxTouchPoints || 0 });
+  return { scan, watch, facts };
+})();
+</script>
+<script>
 /* Student page: loads ?quiz=worksheet.zip (QTI) plus settings.json, or a quiz file, from the same server. Everything else runs in this browser. */
 {
-  const $ = id => document.getElementById(id), { el } = Form; let extra = [], quiz, file, st, rec, syncs = [], fields = [], seen = new Set(), lastPdf = null, timer = 0;
+  const $ = id => document.getElementById(id), { el } = Form; let look = () => { }, extra = [], quiz, file, st, rec, syncs = [], fields = [], seen = new Set(), lastPdf = null, timer = 0;
   const workKey = id => `qform:${id}|${src.key}`, keyOf = () => workKey(file.id); // each address keeps its own work, even for identical files
   const persist = () => { clearTimeout(timer); timer = setTimeout(flush, 400); };
   const flush = () => { if (!st) return; st.saved = Date.now(); try { localStorage.setItem(keyOf(), JSON.stringify(st)); $('resumed').classList.remove('bad'); } catch { $('resumed').hidden = false; $('resumed').textContent = 'This browser is not saving your work. Do not close or reload this page before you generate your PDF.'; } };
@@ -1064,6 +1095,7 @@ const Pdf = (() => {
     addEventListener('copy', guard); addEventListener('cut', guard); $('qs').addEventListener('dragstart', e => { if (file.noCopy === true && !e.target.closest?.('.order li,textarea,input')) e.preventDefault(); });
     let away = false; const out = () => { if (!away) { away = true; rec.put('', 'O', 0); flush(); } }, back = () => { if (away && document.visibilityState === 'visible') { away = false; rec.put('', 'I', 0); } };
     addEventListener('blur', out); addEventListener('focus', back); document.addEventListener('visibilitychange', () => document.hidden ? out() : document.hasFocus() && back()); addEventListener('pagehide', flush); addEventListener('pointerdown', back, true); addEventListener('keydown', back, true);
+    look = Env.watch(st, persist);
     measure().warnings.forEach(w => seen.add(w.id)); tick(true); flush();
   }
   const ctx = (k, q, i) => ({ key: 'a' + k.replace('.', '-'), max: Util.maxChars(quiz.items[i], q), label: `${Util.label(quiz.items[i], i)}, ${Form.kindName(q).toLowerCase()}`, get: () => st.ans[k] ?? null,
@@ -1090,10 +1122,10 @@ const Pdf = (() => {
   async function make() {
     const b = $('gen'); b.disabled = true; b.textContent = 'Generating'; $('done').hidden = true;
     try {
-      rec.put('', 'G', 0); const log = st.log.slice(), M = Track.measure(log, fields, file.limits), when = new Date(), fmt = d => d.toLocaleString('en-CA', { dateStyle: 'long', timeStyle: 'short' });
+      look(); rec.put('', 'G', 0); const log = st.log.slice(), M = Track.measure(log, fields, file.limits), when = new Date(), fmt = d => d.toLocaleString('en-CA', { dateStyle: 'long', timeStyle: 'short' });
       const { bytes, num } = await Pdf.build(quiz, st, M, { started: fmt(new Date(st.t0)), made: fmt(when), extra: extra.map(f => [f, st.extra[f].trim()]), keyId: Seal.keyId(file.publicKey) });
       const slim = JSON.parse(JSON.stringify(quiz, (k, v) => typeof v === 'string' ? k === 'img' ? '' : v.replace(/src="data:[^"]*"/g, '') : v));
-      const pdf = Seal.close(bytes, num, file.publicKey, { v: 1, quizId: file.id, source: st.source, quiz: slim, student: { name: st.name.trim(), number: st.number.trim(), extra: Object.fromEntries(extra.map(f => [f, st.extra[f].trim()])) }, started: st.t0, made: +when, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, restarts: st.restarts, answers: st.ans, fields, log, limits: file.limits, note: st.note, browser: navigator.userAgent });
+      const pdf = Seal.close(bytes, num, file.publicKey, { v: 1, quizId: file.id, source: st.source, quiz: slim, student: { name: st.name.trim(), number: st.number.trim(), extra: Object.fromEntries(extra.map(f => [f, st.extra[f].trim()])) }, started: st.t0, made: +when, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, restarts: st.restarts, answers: st.ans, fields, log, limits: file.limits, note: st.note, browser: navigator.userAgent, env: { marks: st.ext, ...Env.facts() } });
       const fn = `${Util.fileName(st.name)} - ${Util.fileName(quiz.title)}.pdf`; lastPdf = () => Util.save(fn, pdf, 'application/pdf'); lastPdf(); flush();
       $('done').hidden = false; $('done').replaceChildren(el('h3', { textContent: 'Your PDF is ready' }), el('p', { textContent: `${fn} is in your downloads. Hand in that exact file. Opening and saving it again, or printing it to a new PDF, breaks the seal.` }), el('p', { className: 'hint' }, 'File fingerprint (SHA-256): ', el('code', { textContent: Form.sha(pdf) })), el('button', { textContent: 'Download again', onclick: () => lastPdf() }));
     } catch (e) { console.error(e); $('missing').hidden = false; $('missing').textContent = `The PDF could not be made: ${e.message}. Your answers are still here. Try again.`; }
