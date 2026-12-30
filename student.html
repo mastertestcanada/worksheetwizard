@@ -49,6 +49,7 @@ nav{display:flex;gap:4px;margin-top:18px}nav button{background:none;border-color
 .lim{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:8px 12px;align-items:center;font-size:15px}
 .verdict{border-radius:8px;padding:16px 18px;margin:16px 0;background:var(--sel)}.verdict.bad{background:var(--redbg)}.verdict h3{margin:0 0 4px;font-size:21px}.verdict p{margin:0}
 #look{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;overflow:hidden}#look .cover{padding:20px}#look h1{font-size:32px}#look .body{padding:0}#look>.body{padding:20px}#look .side{margin-top:20px;position:static}.cols{display:grid;grid-template-columns:minmax(0,1fr) 72px;gap:6px 12px;align-items:center;font-size:15px}.cols input{width:72px;height:44px;padding:3px!important;cursor:pointer}
+.ua{position:relative;border-bottom:2px dotted var(--blue);cursor:help}.ua [role=tooltip]{display:none;position:absolute;left:0;top:100%;z-index:5;width:min(620px,calc(100vw - 48px));padding:10px 12px;border-radius:6px;background:var(--ink);color:var(--bg);font-size:14px;overflow-wrap:anywhere;cursor:text}.ua:hover [role=tooltip],.ua:focus [role=tooltip],.ua:focus-within [role=tooltip]{display:block}
 #strip{width:100%;height:64px;display:block;border:1px solid var(--line)}#pos{width:100%;margin:0}
 .text{border:1px solid var(--line);border-radius:6px;padding:14px;min-height:150px;white-space:pre-wrap;overflow-wrap:anywhere;max-height:420px;overflow:auto;line-height:1.7}
 .o-p,.o-d,.o-s{background:var(--mark)}.o-q{background:light-dark(#dfe5ee,#33415a)}.o-r{border-bottom:2px dotted var(--soft)}ins{text-decoration:none;outline:2px solid var(--blue);border-radius:2px}del{color:var(--red)}
@@ -60,7 +61,7 @@ nav{display:flex;gap:4px;margin-top:18px}nav button{background:none;border-color
 <main class="band"><div class="in">
 <div id="fail" class="warn" hidden><p id="failmsg"></p><label class="btn">Choose the files<input type="file" id="pick" multiple accept=".json,.zip,.xml,.qti,.imscc" hidden></label></div>
 <div id="work" class="work" hidden><div>
-<p id="notice"><strong>This worksheet records how you write.</strong> It keeps every edit, paste, copy and time you leave the page. It also notes your browser and any browser extensions it can see changing this page. Your PDF will hold that record, encrypted so that only your teacher can read it, and a summary that you can read too. Nothing is sent anywhere. You hand in the PDF yourself.</p>
+<p id="notice"><strong>This worksheet records how you write.</strong> It keeps every edit, paste, copy and time you leave the page. It also notes your browser, your operating system and any browser extensions it can see changing this page. Your PDF will hold that record, encrypted so that only your teacher can read it, and a summary that you can read too. Nothing is sent anywhere. You hand in the PDF yourself.</p>
 <p id="resumed" class="hint" hidden></p><div id="left" class="warn" hidden></div><div id="gaps" class="warn" hidden></div>
 <div id="qs"></div>
 <section class="q"><h2>Finish</h2><label class="f">Comment on your writing activity (optional)<textarea id="note" rows="3" maxlength="2000"></textarea></label><p class="hint">For example, say if you used dictation or a spelling tool, or what you quoted. This is printed in your PDF.</p>
@@ -1013,8 +1014,11 @@ const Env = (() => {
     st.ext ||= {}; const go = () => { let n = 0; for (const m of scan()) if (!(m in st.ext) && Object.keys(st.ext).length < 100) { st.ext[m] = Math.max(0, Date.now() - st.t0); n++; } if (n) save(); };
     go(); [500, 2000, 5000].forEach(t => setTimeout(go, t)); setInterval(go, 15000); addEventListener('focusin', () => setTimeout(go, 1500)); return go;
   }
-  const facts = () => ({ plugins: [...navigator.plugins || []].map(p => p.name).slice(0, 30), pdf: navigator.pdfViewerEnabled ?? null, brands: (navigator.userAgentData?.brands || []).map(b => `${b.brand} ${b.version}`), language: navigator.language, screen: `${screen.width} × ${screen.height}`, touch: navigator.maxTouchPoints || 0 });
-  return { scan, watch, facts };
+  // Chrome, Edge and Opera give the real operating system version, but only on https (or localhost)
+  let os = null; const ask = navigator.userAgentData?.getHighEntropyValues?.(['platformVersion']).then(v => { os = { name: v.platform || '', version: v.platformVersion || '' }; }).catch(() => { });
+  const ready = () => Promise.race([ask, new Promise(r => setTimeout(r, 1000))]);
+  const facts = () => ({ os, plugins: [...navigator.plugins || []].map(p => p.name).slice(0, 30), pdf: navigator.pdfViewerEnabled ?? null, brands: (navigator.userAgentData?.brands || []).map(b => `${b.brand} ${b.version}`), language: navigator.language, screen: `${screen.width} × ${screen.height}`, touch: navigator.maxTouchPoints || 0 });
+  return { scan, watch, facts, ready };
 })();
 </script>
 <script>
@@ -1122,7 +1126,7 @@ const Env = (() => {
   async function make() {
     const b = $('gen'); b.disabled = true; b.textContent = 'Generating'; $('done').hidden = true;
     try {
-      look(); rec.put('', 'G', 0); const log = st.log.slice(), M = Track.measure(log, fields, file.limits), when = new Date(), fmt = d => d.toLocaleString('en-CA', { dateStyle: 'long', timeStyle: 'short' });
+      look(); await Env.ready(); rec.put('', 'G', 0); const log = st.log.slice(), M = Track.measure(log, fields, file.limits), when = new Date(), fmt = d => d.toLocaleString('en-CA', { dateStyle: 'long', timeStyle: 'short' });
       const { bytes, num } = await Pdf.build(quiz, st, M, { started: fmt(new Date(st.t0)), made: fmt(when), extra: extra.map(f => [f, st.extra[f].trim()]), keyId: Seal.keyId(file.publicKey) });
       const slim = JSON.parse(JSON.stringify(quiz, (k, v) => typeof v === 'string' ? k === 'img' ? '' : v.replace(/src="data:[^"]*"/g, '') : v));
       const pdf = Seal.close(bytes, num, file.publicKey, { v: 1, quizId: file.id, source: st.source, quiz: slim, student: { name: st.name.trim(), number: st.number.trim(), extra: Object.fromEntries(extra.map(f => [f, st.extra[f].trim()])) }, started: st.t0, made: +when, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, restarts: st.restarts, answers: st.ans, fields, log, limits: file.limits, note: st.note, browser: navigator.userAgent, env: { marks: st.ext, ...Env.facts() } });
